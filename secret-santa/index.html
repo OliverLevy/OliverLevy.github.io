@@ -23,11 +23,21 @@
   .warn { background:#fff4d6; border:1px solid #e8c766; padding:10px 12px; border-radius:8px; font-size:.9rem; margin-top:16px; }
   ul.links { list-style:none; padding:0; margin:20px 0 0; }
   ul.links li { background:#fff; border:1px solid #e3ddd5; border-radius:10px; padding:12px 14px; margin-bottom:10px; display:flex; align-items:center; gap:10px; }
-  ul.links li { flex-wrap: wrap; }
-  ul.links .who { flex:1; min-width:120px; }
+  ul.links .who { flex:1; min-width:0; overflow-wrap:anywhere; }
   ul.links .name { font-weight:600; }
   ul.links .contact { display:block; font-size:.8rem; color:var(--muted); }
-  a.send { font-weight:600; border-radius:8px; padding:6px 12px; font-size:.9rem; background:var(--green); color:#fff; text-decoration:none; }
+  ul.links .btns { display:flex; gap:8px; flex-shrink:0; }
+  ul.links .btns > * {
+    display:inline-flex; align-items:center; justify-content:center;
+    box-sizing:border-box; min-height:36px; padding:6px 12px; white-space:nowrap;
+    font:inherit; font-size:.9rem; font-weight:600; border-radius:8px; border:1px solid var(--green);
+  }
+  a.send { background:var(--green); color:#fff; text-decoration:none; }
+  /* Phones: name on top, buttons in an even row underneath */
+  @media (max-width: 480px) {
+    ul.links li { flex-direction:column; align-items:stretch; gap:10px; }
+    ul.links .btns > * { flex:1; min-height:44px; }
+  }
   .reveal { text-align:center; padding-top: 40px; }
   .gift { font-size: 4rem; }
   .card { background:#fff; border:1px solid #e3ddd5; border-radius:14px; padding:28px 20px; margin-top:20px; }
@@ -307,25 +317,27 @@
         c.textContent = contact;
         who.append(c);
       }
-      li.append(who);
+      const btns = document.createElement('div');
+      btns.className = 'btns';
+      li.append(who, btns);
       if (contact) {
         const send = document.createElement('a');
         send.className = 'send';
         send.textContent = isEmail(contact) ? 'Email' : 'Text';
         send.href = sendHref(contact, giver, url, s.e);
-        li.append(send);
+        btns.append(send);
       }
       const btn = document.createElement('button');
       btn.className = 'secondary';
       btn.textContent = 'Copy link';
       btn.onclick = () => copy(url, btn);
-      li.append(btn);
+      btns.append(btn);
       if (navigator.share && !contact) {
         const share = document.createElement('button');
         share.className = 'secondary';
         share.textContent = 'Share';
         share.onclick = () => navigator.share({ text: `Your Secret Santa assignment 🎁`, url }).catch(() => {});
-        li.append(share);
+        btns.append(share);
       }
       list.append(li);
     }
