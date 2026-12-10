@@ -23,7 +23,11 @@
   .warn { background:#fff4d6; border:1px solid #e8c766; padding:10px 12px; border-radius:8px; font-size:.9rem; margin-top:16px; }
   ul.links { list-style:none; padding:0; margin:20px 0 0; }
   ul.links li { background:#fff; border:1px solid #e3ddd5; border-radius:10px; padding:12px 14px; margin-bottom:10px; display:flex; align-items:center; gap:10px; }
-  ul.links .name { font-weight:600; flex:1; }
+  ul.links li { flex-wrap: wrap; }
+  ul.links .who { flex:1; min-width:120px; }
+  ul.links .name { font-weight:600; }
+  ul.links .contact { display:block; font-size:.8rem; color:var(--muted); }
+  a.send { font-weight:600; border-radius:8px; padding:6px 12px; font-size:.9rem; background:var(--green); color:#fff; text-decoration:none; }
   .reveal { text-align:center; padding-top: 40px; }
   .gift { font-size: 4rem; }
   .card { background:#fff; border:1px solid #e3ddd5; border-radius:14px; padding:28px 20px; margin-top:20px; }
@@ -62,8 +66,11 @@
     <input id="budget" placeholder="$30">
 
     <label for="names">Participants</label>
-    <textarea id="names" placeholder="One name per line&#10;Alice&#10;Bob&#10;Charlie"></textarea>
-    <div class="hint">At least 3 people. Names must be unique.</div>
+    <textarea id="names" placeholder="One name per line&#10;Alice, 555-123-4567&#10;Bob, bob@example.com&#10;Charlie"></textarea>
+    <div class="hint">
+      At least 3 people. Names must be unique.<br>
+      Optional: add a phone number or email after a comma to get a one-tap <b>Text</b> or <b>Email</b> button for that person.
+    </div>
 
     <label>Restrictions <span class="hint">(optional)</span></label>
     <div id="ruleList"></div>
@@ -180,15 +187,19 @@
 
   // --- Sessions ---
   // A session is the whole draw, stored in the organizer link:
-  //   { t: 's', n: [names], r: [index of each person's recipient], d: drawn-at ISO date, e?: event, b?: budget }
+  //   { t: 's', n: [names], r: [index of each person's recipient], d: drawn-at ISO date,
+  //     e?: event, b?: budget, c?: [phone/email per person, '' if none] }
   // The draw result itself is stored (not a seed), so an old link always shows the same draw.
+  // Contacts live only here, never in the person links.
   const baseUrl = location.href.split('#')[0];
 
-  function makeSession(pairs, event, budget) {
+  function makeSession(pairs, event, budget, contacts = {}) {
     const n = pairs.map(p => p[0]);
     const s = { t: 's', n, r: pairs.map(p => n.indexOf(p[1])), d: new Date().toISOString() };
     if (event) s.e = event;
     if (budget) s.b = budget;
+    const c = n.map(name => contacts[name] || '');
+    if (c.some(Boolean)) s.c = c;
     return s;
   }
   function isSession(s) {
@@ -196,7 +207,32 @@
       && s.n.length >= 2 && s.n.length === s.r.length
       && s.n.every(x => typeof x === 'string' && x)
       && new Set(s.r).size === s.r.length
-      && s.r.every((x, i) => Number.isInteger(x) && x >= 0 && x < s.n.length && x !== i);
+      && s.r.every((x, i) => Number.isInteger(x) && x >= 0 && x < s.n.length && x !== i)
+      && (s.c === undefined || (Array.isArray(s.c) && s.c.length === s.n.length && s.c.every(x => typeof x === 'string')));
+  }
+
+  // --- Contacts: "Alice, 555-123-4567" or "Bob, bob@example.com" ---
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  // Returns a cleaned contact ('' for none), or null if it's neither a phone number nor an email.
+  function cleanContact(raw) {
+    const v = raw.trim();
+    if (!v) return '';
+    if (EMAIL_RE.test(v)) return v;
+    if (/^\+?[\d\s().-]+$/.test(v)) {
+      const phone = (v.startsWith('+') ? '+' : '') + v.replace(/\D/g, '');
+      if (phone.replace('+', '').length >= 7) return phone;
+    }
+    return null;
+  }
+  const isEmail = c => c.includes('@');
+  function sendHref(contact, name, url, event) {
+    const msg = `Hi ${name}! Here's your Secret Santa link${event ? ' for ' + event : ''} 🎁\n${url}`;
+    if (isEmail(contact)) {
+      const subject = `Your Secret Santa${event ? ' for ' + event : ''} 🎁`;
+      return `mailto:${contact}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
+    }
+    // "?&body=" is the form both iPhone and Android understand.
+    return `sms:${contact}?&body=${encodeURIComponent(msg)}`;
   }
   const organizerUrl = s => `${baseUrl}#${encode(s)}`;
   function personLinks(s) {
@@ -204,7 +240,7 @@
       const p = { g, r: s.n[s.r[i]] };
       if (s.e) p.e = s.e;
       if (s.b) p.b = s.b;
-      return { name: g, url: `${baseUrl}#${encode(p)}` };
+      return { name: g, url: `${baseUrl}#${encode(p)}`, contact: (s.c && s.c[i]) || '' };
     });
   }
   const sessionTitle = s => s.e || 'Secret Santa';
@@ -257,17 +293,34 @@
     const links = personLinks(s);
     const list = $('linkList');
     list.innerHTML = '';
-    for (const { name: giver, url } of links) {
+    for (const { name: giver, url, contact } of links) {
       const li = document.createElement('li');
+      const who = document.createElement('div');
+      who.className = 'who';
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = giver;
+      who.append(name);
+      if (contact) {
+        const c = document.createElement('span');
+        c.className = 'contact';
+        c.textContent = contact;
+        who.append(c);
+      }
+      li.append(who);
+      if (contact) {
+        const send = document.createElement('a');
+        send.className = 'send';
+        send.textContent = isEmail(contact) ? 'Email' : 'Text';
+        send.href = sendHref(contact, giver, url, s.e);
+        li.append(send);
+      }
       const btn = document.createElement('button');
       btn.className = 'secondary';
       btn.textContent = 'Copy link';
       btn.onclick = () => copy(url, btn);
-      li.append(name, btn);
-      if (navigator.share) {
+      li.append(btn);
+      if (navigator.share && !contact) {
         const share = document.createElement('button');
         share.className = 'secondary';
         share.textContent = 'Share';
@@ -285,7 +338,7 @@
       organizerUrl(s),
       '',
       'Links to send:',
-      ...links.map(l => `${l.name}: ${l.url}`),
+      ...links.map(l => `${l.name}${l.contact ? ' (' + l.contact + ')' : ''}: ${l.url}`),
       '',
     ].join('\n');
     $('copyAll').onclick = e => copy(text, e.target);
@@ -303,7 +356,14 @@
   // ----- New draw form -----
   function showSetup() {
     $('setup').classList.remove('hidden');
-    const getNames = () => $('names').value.split('\n').map(s => s.trim()).filter(Boolean);
+    // Each line is "Name" or "Name, phone-or-email".
+    const getEntries = () => $('names').value.split('\n').map(line => {
+      const i = line.indexOf(',');
+      return i < 0
+        ? { name: line.trim(), contact: '' }
+        : { name: line.slice(0, i).trim(), contact: line.slice(i + 1).trim() };
+    }).filter(e => e.name);
+    const getNames = () => getEntries().map(e => e.name);
 
     const last = loadSaved();
     if (last) {
@@ -364,6 +424,13 @@
       if (names.length < 3) return $('error').textContent = 'Please enter at least 3 people.';
       if (new Set(names.map(n => n.toLowerCase())).size !== names.length) return $('error').textContent = 'Each name must be unique.';
 
+      const contacts = {};
+      for (const { name, contact } of getEntries()) {
+        const c = cleanContact(contact);
+        if (c === null) return $('error').textContent = `"${contact}" (for ${name}) doesn't look like a phone number or email.`;
+        contacts[name] = c;
+      }
+
       let forbidden;
       try { forbidden = collectRules(); }
       catch (err) { return $('error').textContent = err.message; }
@@ -372,7 +439,7 @@
 
       if (last && !confirm(`This replaces "${sessionTitle(last)}" as the last draw saved in this browser. Its organizer link and file still work. Continue?`)) return;
 
-      const s = makeSession(pairs, $('event').value.trim(), $('budget').value.trim());
+      const s = makeSession(pairs, $('event').value.trim(), $('budget').value.trim(), contacts);
       try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch {}
       location.hash = encode(s); // opens the organizer page
     };
