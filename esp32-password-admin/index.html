@@ -59,6 +59,8 @@
   .hint { color:var(--muted); font-size:13px; margin:6px 0 0; }
   .locked { opacity:.45; pointer-events:none; }
   textarea { width:100%; min-height:60px; }
+  progress { width:100%; height:10px; margin-top:8px; accent-color:var(--accent); }
+  #flashBox { display:none; }
 </style>
 </head>
 <body>
@@ -69,6 +71,13 @@
   </header>
   <div id="status" class="status">Plug in the key, then click Connect.</div>
   <div id="banner" class="banner"></div>
+
+  <section id="flashBox" class="card">
+    <h2>Firmware update</h2>
+    <p id="flashMsg" style="margin:0 0 10px"></p>
+    <button id="flashBtn" class="primary"></button>
+    <progress id="flashProgress" max="100" value="0" hidden></progress>
+  </section>
 
   <div id="app" class="locked">
     <section class="card">
@@ -117,6 +126,29 @@
       </div>
       <p class="hint">Changes save on the key right away. "New passwords press" is the starting
         choice for passwords you add; change each one in the list above.</p>
+    </section>
+
+    <section class="card">
+      <h2>Firmware <small id="fwLatest"></small></h2>
+      <div class="field">
+        <label>On the key</label>
+        <span id="fwCurrent">–</span>
+      </div>
+      <div class="field" id="fwBoardRow" hidden>
+        <label for="fwBoard">Which key is this?</label>
+        <select id="fwBoard">
+          <option value="">Choose…</option>
+          <option value="atoms3">AtomS3 (with screen)</option>
+          <option value="atoms3u">AtomS3U (USB stick, LED only)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label></label>
+        <button id="fwBtn" disabled>Update</button>
+      </div>
+      <progress id="fwProgress" max="100" value="0" hidden></progress>
+      <p class="hint">Updating needs a hold on the key. Passwords and settings are kept, but reveal and
+        note them down first if you can't afford to lose them. Don't unplug the key while it updates.</p>
     </section>
 
     <section class="card">
@@ -174,8 +206,18 @@ if (!('serial' in navigator)) {
 $('connectBtn').onclick = () => (port ? disconnect() : connect());
 
 async function connect() {
+  let p;
   try {
-    port = await navigator.serial.requestPort();
+    p = await navigator.serial.requestPort();
+  } catch (e) {
+    return;                          // dialog closed without picking
+  }
+  await openPort(p);
+}
+
+async function openPort(p) {
+  try {
+    port = p;
     await port.open({ baudRate: 115200 });
     await port.setSignals({ dataTerminalReady: true, requestToSend: false });
     writer = port.writable.getWriter();
@@ -185,11 +227,12 @@ async function connect() {
     setStatus('Connected.');
     await refresh();
     await loadSettings();
+    await loadFirmwareInfo();
+    return true;
   } catch (e) {
     port = null;
-    if (e.name !== 'NotFoundError') {
-      setStatus('Could not connect: ' + e.message + ' (close the Arduino Serial Monitor if it is open).', true);
-    }
+    setStatus('Could not connect: ' + e.message + ' (close the Arduino Serial Monitor if it is open).', true);
+    return false;
   }
 }
 
@@ -266,7 +309,13 @@ function onLine(line) {
   }
 }
 
+// Send a command line and wait for its OK / ERR reply
 function send(parts, timeoutMs = 4000) {
+  return request(new TextEncoder().encode(parts.join('\t') + '\n'), timeoutMs);
+}
+
+// Send raw bytes (a command line, or a piece of firmware) and wait for OK / ERR
+function request(bytes, timeoutMs) {
   const run = () => new Promise((resolve) => {
     if (!writer) return resolve({ ok: false, final: ['ERR', 'not connected'], lines: [] });
     pending = {
@@ -276,7 +325,7 @@ function send(parts, timeoutMs = 4000) {
         resolve({ ok: false, final: ['ERR', 'no reply'], lines: [] });
       }, timeoutMs),
     };
-    writer.write(new TextEncoder().encode(parts.join('\t') + '\n')).catch(() => {});
+    writer.write(bytes).catch(() => {});
   });
   const result = queue.then(run);
   queue = result;
@@ -483,6 +532,203 @@ $('len').onchange = (e) => {
   setSetting('len', v);
 };
 $('bright').onchange = (e) => setSetting('bright', e.target.value);
+
+// ---------- firmware ----------
+// Firmware lives in firmware/ next to this page (scripts/release.sh writes it).
+// Keys that answer VER update over this connection: UPDATE, a hold on the key,
+// then the image in 1 KB chunks, each one acknowledged. Older keys don't know
+// VER, so they are put into the chip's bootloader and flashed with esptool-js.
+const BOARD_NAMES = { atoms3: 'AtomS3', atoms3u: 'AtomS3U' };
+const UPDATE_CHUNK = 1024;
+let fw = { version: null, board: null }, manifest = null;
+
+async function getManifest() {
+  if (!manifest) {
+    const r = await fetch('firmware/manifest.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error('no firmware published next to this page');
+    manifest = await r.json();
+  }
+  return manifest;
+}
+
+async function fetchBin(file) {
+  const r = await fetch('firmware/' + file, { cache: 'no-store' });
+  if (!r.ok) throw new Error('could not download ' + file);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+async function loadFirmwareInfo() {
+  const r = await send(['VER']);
+  fw = r.ok ? { version: +r.final[1], board: r.final[2] }
+            : { version: null, board: null };          // older firmware: no VER
+  try { await getManifest(); } catch (e) { manifest = null; }
+  renderFirmware();
+}
+
+function renderFirmware() {
+  $('fwCurrent').textContent = fw.version === null
+    ? 'Older firmware (no version number)'
+    : `Version ${fw.version} (${BOARD_NAMES[fw.board] || fw.board})`;
+  $('fwLatest').textContent = manifest ? `latest: version ${manifest.version}` : 'no firmware found';
+  $('fwBoardRow').hidden = fw.version !== null;
+  const board = fw.board || $('fwBoard').value;
+  const newer = manifest && (fw.version === null || fw.version < manifest.version);
+  const b = $('fwBtn');
+  b.disabled = !manifest || !board || !manifest.boards[board];
+  b.textContent = !manifest ? 'Update'
+    : newer ? `Update to version ${manifest.version}`
+    : `Reinstall version ${manifest.version}`;
+}
+
+$('fwBoard').onchange = renderFirmware;
+
+$('fwBtn').onclick = async () => {
+  const board = fw.board || $('fwBoard').value;
+  const m = await getManifest();
+  const entry = m.boards[board];
+  if (!entry) return setStatus('No firmware for this board.', true);
+  let image;
+  try { image = await fetchBin(entry.file); }
+  catch (e) { return setStatus('Could not download the firmware: ' + e.message, true); }
+  if (image.length !== entry.size) return setStatus('The downloaded firmware is the wrong size. Try again.', true);
+
+  if (fw.version !== null) return updateOverSerial(image, entry, m.version);
+
+  if (!confirm(`This key has older firmware, so it updates through the chip's bootloader.\n\n` +
+               `The key restarts into update mode and Chrome asks you to pick it again ` +
+               `(it may be called "USB JTAG/serial debug unit"). ` +
+               `Make sure you picked the right board: ${BOARD_NAMES[board]}.\n\nContinue?`)) return;
+  let bootApp0;
+  try { bootApp0 = await fetchBin(m.bootApp0); }
+  catch (e) { return setStatus('Could not download the firmware: ' + e.message, true); }
+  flashWithBootloader(image, bootApp0, m.version);
+};
+
+function fwProgress(id, pct) {
+  $(id).hidden = pct === null;
+  if (pct !== null) $(id).value = pct;
+}
+
+// New firmware: send it over this connection, approved by a hold on the key
+async function updateOverSerial(image, entry, version) {
+  $('fwBtn').disabled = true;
+  banner('Hold the button on the key to update the firmware, or tap it to cancel.');
+  let r = await send(['UPDATE', image.length, entry.md5], 15000);
+  banner('');
+  if (!r.ok) { renderFirmware(); return report(r); }
+
+  setStatus('Updating… don\'t unplug the key.');
+  fwProgress('fwProgress', 0);
+  for (let off = 0; off < image.length; off += UPDATE_CHUNK) {
+    r = await request(image.subarray(off, off + UPDATE_CHUNK), 8000);
+    if (!r.ok) break;
+    fwProgress('fwProgress', Math.round(100 * Math.min(off + UPDATE_CHUNK, image.length) / image.length));
+  }
+  fwProgress('fwProgress', null);
+  if (!r.ok || r.final[1] !== 'done') {
+    setStatus('Update failed: ' + (r.final[1] || 'no reply') + '. The key keeps its old firmware.', true);
+    return renderFirmware();
+  }
+  const back = waitForKey();
+  await disconnect();
+  setStatus(`Updated to version ${version}. The key is restarting…`);
+  await reconnectAfterUpdate(back);
+}
+
+// Older firmware: restart the key into the ESP32-S3 bootloader, then flash with esptool-js
+async function flashWithBootloader(image, bootApp0, version) {
+  const old = port;
+  await disconnect();
+  try {                              // "1200 baud touch": the key restarts into its bootloader
+    await old.open({ baudRate: 1200 });
+    await old.close();
+  } catch {}
+  showFlashBox('The key restarted into update mode. Click the button and pick the key again ' +
+               '(it may be called "USB JTAG/serial debug unit"). If it isn\'t listed, unplug it, ' +
+               'hold the side reset button for 2 seconds, and try again.',
+               'Pick the key and update', () => runEsptool(image, bootApp0, version));
+}
+
+function showFlashBox(msg, label, onClick) {
+  $('flashBox').style.display = msg ? 'block' : 'none';
+  $('flashMsg').textContent = msg || '';
+  $('flashBtn').textContent = label || '';
+  $('flashBtn').hidden = !label;
+  $('flashBtn').disabled = false;
+  $('flashBtn').onclick = onClick;
+  fwProgress('flashProgress', null);
+}
+
+async function runEsptool(image, bootApp0, version) {
+  let p;
+  try { p = await navigator.serial.requestPort(); }
+  catch { return; }                                  // dialog closed: the button stays
+
+  $('flashBtn').disabled = true;
+  $('flashMsg').textContent = 'Connecting to the bootloader…';
+  const log = (s) => console.log('[esptool]', s);
+  let transport;
+  try {
+    const { ESPLoader, Transport } = await import('./esptool-js.bundle.js');
+    transport = new Transport(p, false);
+    const loader = new ESPLoader({
+      transport, baudrate: 115200, romBaudrate: 115200,
+      terminal: { clean() {}, writeLine: log, write: log },
+    });
+    const chip = await loader.main('default_reset');
+    if (!/ESP32-S3/i.test(chip)) throw new Error('this is not an ESP32-S3 (' + chip + ')');
+
+    $('flashMsg').textContent = 'Writing the firmware… don\'t unplug the key.';
+    fwProgress('flashProgress', 0);
+    const total = bootApp0.length + image.length;
+    await loader.writeFlash({
+      fileArray: [
+        { data: bootApp0, address: 0xe000 },         // boot from the first app slot again
+        { data: image,    address: 0x10000 },        // the app (passwords are elsewhere)
+      ],
+      flashMode: 'keep', flashFreq: 'keep', flashSize: 'keep',
+      eraseAll: false, compress: true,
+      reportProgress: (i, written) => {
+        fwProgress('flashProgress', Math.round(100 * ((i ? bootApp0.length : 0) + written) / total));
+      },
+    });
+    const back = waitForKey();
+    await loader.after('hard_reset');
+    try { await transport.disconnect(); } catch {}
+    showFlashBox('');
+    setStatus(`Updated to version ${version}. The key is restarting…`);
+    await reconnectAfterUpdate(back);
+  } catch (e) {
+    console.error(e);
+    try { await transport?.disconnect(); } catch {}
+    showFlashBox('Update failed: ' + (e.message || e) + '. Unplug the key, plug it back in, and try again. ' +
+                 'If the key doesn\'t start, hold the side reset button for 2 seconds and click the button.',
+                 'Pick the key and try again', () => runEsptool(image, bootApp0, version));
+  }
+}
+
+// Resolves with the key's port when it comes back after restarting (or null after 20 s)
+function waitForKey() {
+  return new Promise((resolve) => {
+    const done = (p) => { navigator.serial.removeEventListener('connect', onConnect); resolve(p); };
+    const onConnect = (e) => done(e.target);
+    navigator.serial.addEventListener('connect', onConnect);
+    setTimeout(() => done(null), 20000);
+  });
+}
+
+async function reconnectAfterUpdate(back) {
+  const p = await back;
+  if (p) {
+    await new Promise(r => setTimeout(r, 1000));     // let the key finish starting
+    if (await openPort(p)) {
+      return setStatus(fw.version === null
+        ? 'Reconnected, but the key still reports old firmware.'
+        : `Updated. The key now runs version ${fw.version}.`, fw.version === null);
+    }
+  }
+  setStatus('Updated. Click Connect to reconnect to the key.');
+}
 </script>
 </body>
 </html>
