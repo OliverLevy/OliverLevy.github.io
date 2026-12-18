@@ -83,7 +83,7 @@
     <section class="card">
       <h2>Passwords <small id="countHint"></small></h2>
       <div id="list"></div>
-      <p class="hint">Click a name to rename it (press Enter to save). Click the colored square to change its color. The dropdown sets what the key presses after typing that password. Reveal and Delete need a hold on the key.</p>
+      <p class="hint">Click a name to rename it (press Enter to save). Click the colored square to change its color. The dropdowns set what the key presses after typing that password, and how fast it types (try Slow if characters go missing). Reveal and Delete need a hold on the key.</p>
     </section>
 
     <section class="card">
@@ -342,6 +342,7 @@ async function refresh() {
   items = r.lines.filter(l => l[0] === 'ITEM').map(l => ({
     i: +l[1], color: +l[2], name: l[3] || '', active: l[4] === '1',
     after: l[5] === undefined ? null : +l[5],      // null: older firmware
+    speed: l[6] === undefined ? null : +l[6],      // null: older firmware
   }));
   renderList();
 }
@@ -380,6 +381,19 @@ function renderList() {
       after.value = it.after;
       after.onchange = () => setAfter(it.i, after.value);
       row.append(after);
+    }
+
+    if (it.speed !== null) {
+      const speed = el('select');
+      speed.title = 'How fast the key types this password';
+      SPEEDS.forEach((label, v) => {
+        const o = el('option', null, label);
+        o.value = v;
+        speed.append(o);
+      });
+      speed.value = it.speed;
+      speed.onchange = () => setSpeed(it.i, speed.value);
+      row.append(speed);
     }
 
     const actions = el('div', 'actions');
@@ -437,6 +451,13 @@ async function setColor(i, c) {
 async function setAfter(i, v) {
   const label = ['nothing', 'Tab', 'Enter'][v];
   report(await send(['AFTER', i, v]), `#${i + 1} now presses ${label} after typing.`);
+  refresh();
+}
+
+const SPEEDS = ['Fast', 'Normal', 'Slow'];
+
+async function setSpeed(i, v) {
+  report(await send(['SPEED', i, v]), `#${i + 1} now types at ${SPEEDS[v].toLowerCase()} speed.`);
   refresh();
 }
 
