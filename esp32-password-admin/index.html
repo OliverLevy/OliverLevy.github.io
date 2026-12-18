@@ -93,8 +93,13 @@
         <input id="newName" maxlength="12" placeholder="optional, e.g. Gmail">
       </div>
       <div class="field">
-        <label>Generate on the key</label>
-        <button id="genBtn">Generate a strong one</button>
+        <label for="genKind">Generate on the key</label>
+        <select id="genKind">
+          <option value="chars">Random characters</option>
+          <option value="w4">4 words</option>
+          <option value="w5">5 words (stronger)</option>
+        </select>
+        <button id="genBtn">Generate</button>
       </div>
       <div class="field">
         <label for="importPw">Or import an existing one</label>
@@ -104,7 +109,8 @@
       </div>
       <p id="importWarn" class="hint" style="color:var(--danger)" hidden></p>
       <p class="hint">Generated passwords are created on the key and never pass through this page.
-        They only use characters that type the same on any keyboard layout. Importing needs a hold
+        They only use characters that type the same on any keyboard layout. Word passwords
+        (like <code>Frog-river7-pilot-uncle</code>) are easier to type by hand on a phone or TV. Importing needs a hold
         on the key. A new password becomes the active one.</p>
     </section>
 
@@ -512,7 +518,11 @@ function showRevealed(row, pw) {
 $('genBtn').onclick = async () => {
   const name = $('newName').value;
   if (!validText(name, 12)) return setStatus('Names can be up to 12 plain characters.', true);
-  const r = await send(['GEN', name]);
+  const kind = $('genKind').value;
+  if (kind !== 'chars' && !(fw.version >= 6)) {
+    return setStatus('Update the key\'s firmware (Firmware section below) to generate word passwords.', true);
+  }
+  const r = await send(kind === 'chars' ? ['GEN', name] : ['GEN', name, kind]);
   if (r.ok) $('newName').value = '';
   report(r, 'Added a new password. It is now the active one.');
   refresh();

@@ -1,8 +1,8 @@
 {
-  "version": 5,
+  "version": 6,
   "bootApp0": "boot_app0.bin",
   "boards": {
-    "atoms3": { "file": "atoms3.bin", "size": 634384, "md5": "21639bc4352b66c17cbad1757089bb34" },
-    "atoms3u": { "file": "atoms3u.bin", "size": 408784, "md5": "6b64b8c5446a9f9554c1572c815d696f" }
+    "atoms3": { "file": "atoms3.bin", "size": 645680, "md5": "317ff412117fc81e1e46617b108d28f0" },
+    "atoms3u": { "file": "atoms3u.bin", "size": 420128, "md5": "5493e26a445f28537b9d84379425f3f8" }
   }
 }
