@@ -102,8 +102,10 @@
         <label><input type="checkbox" id="showImport"> show</label>
         <button id="importBtn">Import</button>
       </div>
+      <p id="importWarn" class="hint" style="color:var(--danger)" hidden></p>
       <p class="hint">Generated passwords are created on the key and never pass through this page.
-        Importing needs a hold on the key. A new password becomes the active one.</p>
+        They only use characters that type the same on any keyboard layout. Importing needs a hold
+        on the key. A new password becomes the active one.</p>
     </section>
 
     <section class="card">
@@ -154,7 +156,7 @@
     <section class="card">
       <h2>Test typing</h2>
       <textarea id="testBox" placeholder="Click here, then double-tap the key"></textarea>
-      <p class="hint">Check that every symbol comes out right on your keyboard layout, then clear the box.</p>
+      <p class="hint">Check that every character comes out right on this computer's keyboard layout, then clear the box.</p>
     </section>
   </div>
 </main>
@@ -505,12 +507,29 @@ $('importBtn').onclick = async () => {
   banner('Hold the button on the key to save this password, or tap it to cancel.');
   const r = await send(['IMPORT', name, pw], 15000);
   banner('');
-  if (r.ok) { $('importPw').value = ''; $('newName').value = ''; }
+  if (r.ok) { $('importPw').value = ''; $('newName').value = ''; $('importWarn').hidden = true; }
   report(r, 'Imported. It is now the active one.');
   refresh();
 };
 
-$('showImport').onchange = (e) => { $('importPw').type = e.target.checked ? 'text' : 'password'; };
+$('showImport').onchange = (e) => {
+  $('importPw').type = e.target.checked ? 'text' : 'password';
+  $('importPw').oninput();
+};
+
+// Characters that type the same on any keyboard layout (the key sends digits
+// and * - + / on the number pad). Anything else is allowed, with a warning.
+const LAYOUT_SAFE = /[bcdefghijklnoprstuvxBCDEFGHIJKLNOPRSTUVX0-9*\-+\/]/;
+$('importPw').oninput = () => {
+  const odd = [...new Set($('importPw').value)].filter(c => !LAYOUT_SAFE.test(c));
+  const w = $('importWarn');
+  w.hidden = !odd.length;
+  w.textContent = odd.length
+    ? 'This password has characters that may type differently on non-US keyboards' +
+      ($('importPw').type === 'text' ? ` (${odd.join(' ')})` : '') +
+      '. It still works on US-style layouts. Safe everywhere: letters except a m q w y z, digits, and * - + /.'
+    : '';
+};
 
 // ---------- settings ----------
 async function loadSettings() {
